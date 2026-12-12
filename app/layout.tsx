@@ -16,10 +16,21 @@ const jetbrainsMono = JetBrains_Mono({
   display: "swap",
 });
 
+function getSiteUrl(): URL {
+  if (process.env.NEXT_PUBLIC_SITE_URL) {
+    return new URL(process.env.NEXT_PUBLIC_SITE_URL);
+  }
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
+    return new URL(`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`);
+  }
+  if (process.env.VERCEL_URL) {
+    return new URL(`https://${process.env.VERCEL_URL}`);
+  }
+  return new URL("http://localhost:3000");
+}
+
 export const metadata: Metadata = {
-  metadataBase: new URL(
-    process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000"
-  ),
+  metadataBase: getSiteUrl(),
   title: "PepeKong ($PEPEKONG) — King of the Crypto Jungle on Solana",
   description:
     "PepeKong has launched on Solana. Get ready to ape $PEPEKONG — 0% tax, 100% liquidity burned, pure meme dominance. Verify the contract and join the jungle troop.",
