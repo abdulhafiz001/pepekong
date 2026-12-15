@@ -6,6 +6,7 @@ import { PEPEKONG } from "@/lib/pepekong";
 
 const NAV_LINKS = [
   { href: "#home", label: "Home" },
+  { href: "#gold-member", label: "★ Gold Club", gold: true },
   { href: "#lore", label: "Lore" },
   { href: "#tokenomics", label: "Tokenomics" },
   { href: "#chart", label: "Chart" },
@@ -34,15 +35,15 @@ export function Navbar() {
     >
       <nav
         aria-label="Primary navigation"
-        className="shell flex h-16 items-center justify-between gap-4"
+        className="shell flex h-16 items-center justify-between gap-3"
       >
         {/* Brand */}
         <a
           href="#home"
-          className="group flex items-center gap-2.5 focus:outline-none"
+          className="group flex shrink-0 items-center gap-2 focus:outline-none sm:gap-2.5"
           onClick={() => setMenuOpen(false)}
         >
-          <span className="relative h-9 w-9 shrink-0 overflow-hidden rounded-full border border-[#39FF14]/60 shadow-[0_0_14px_rgba(57,255,20,0.28)] transition-transform duration-200 group-hover:scale-105">
+          <span className="relative h-8 w-8 shrink-0 overflow-hidden rounded-full border border-[#39FF14]/60 shadow-[0_0_14px_rgba(57,255,20,0.28)] transition-transform duration-200 group-hover:scale-105 sm:h-9 sm:w-9">
             <Image
               src="/images/logo.jpg"
               alt="PepeKong logo"
@@ -51,21 +52,25 @@ export function Navbar() {
               className="object-cover"
             />
           </span>
-          <span className="text-lg font-bold tracking-[0.06em] text-[#EEF7F0] uppercase">
+          <span className="whitespace-nowrap text-base font-bold tracking-[0.06em] text-[#EEF7F0] uppercase sm:text-lg">
             PEPE<span className="text-[#39FF14]">KONG</span>
           </span>
-          <span className="tabular-mono hidden rounded-[4px] border border-[#39FF14]/25 bg-[#0B130D] px-2 py-0.5 text-[10px] font-semibold tracking-[0.16em] text-[#9BB3A1] uppercase sm:inline-block">
+          <span className="tabular-mono hidden shrink-0 whitespace-nowrap rounded-[4px] border border-[#39FF14]/25 bg-[#0B130D] px-2 py-0.5 text-[10px] font-semibold tracking-[0.16em] text-[#9BB3A1] uppercase xl:inline-block">
             SOLANA
           </span>
         </a>
 
         {/* Desktop Links */}
-        <ul className="hidden items-center gap-1 lg:flex">
+        <ul className="hidden items-center gap-0.5 lg:flex xl:gap-1">
           {NAV_LINKS.map((link) => (
-            <li key={link.href}>
+            <li key={link.href} className="shrink-0">
               <a
                 href={link.href}
-                className="rounded-[4px] px-3 py-2 text-sm font-semibold tracking-[0.05em] text-[#9BB3A1] uppercase transition-colors hover:bg-[#111D14] hover:text-[#7CFF6B]"
+                className={`inline-block whitespace-nowrap rounded-[4px] px-2 py-2 text-xs font-semibold tracking-[0.04em] uppercase transition-colors xl:px-3 xl:text-[13px] xl:tracking-[0.05em] ${
+                  link.gold
+                    ? "text-[#FFC933] hover:bg-[#FFC933]/10 hover:text-[#FFE07A]"
+                    : "text-[#9BB3A1] hover:bg-[#111D14] hover:text-[#7CFF6B]"
+                }`}
               >
                 {link.label}
               </a>
@@ -74,12 +79,12 @@ export function Navbar() {
         </ul>
 
         {/* Right Actions */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex shrink-0 items-center gap-2">
           <a
             href={PEPEKONG.links.jupiter}
             target="_blank"
             rel="noopener noreferrer"
-            className="btn-neon inline-flex items-center justify-center rounded-[4px] px-3.5 py-2 text-xs font-bold tracking-[0.08em] uppercase sm:px-4 sm:py-2.5 sm:text-sm"
+            className="btn-neon inline-flex shrink-0 whitespace-nowrap items-center justify-center rounded-[4px] px-3 py-2 text-xs font-bold tracking-[0.07em] uppercase xl:px-4 xl:py-2.5 xl:text-[13px]"
           >
             Buy $PEPEKONG
           </a>
@@ -122,7 +127,7 @@ export function Navbar() {
       {/* Mobile Dropdown Drawer */}
       <div
         className={`overflow-hidden border-t border-[#39FF14]/20 bg-[#060B07]/98 transition-all duration-200 lg:hidden ${
-          menuOpen ? "max-h-[420px] opacity-100" : "max-h-0 opacity-0 border-t-0"
+          menuOpen ? "max-h-[480px] opacity-100" : "max-h-0 opacity-0 border-t-0"
         }`}
       >
         <div className="shell flex flex-col py-3">
@@ -131,7 +136,11 @@ export function Navbar() {
               key={link.href}
               href={link.href}
               onClick={() => setMenuOpen(false)}
-              className="border-b border-[#39FF14]/10 py-3 text-base font-semibold tracking-[0.06em] text-[#EEF7F0] uppercase transition-colors last:border-b-0 hover:text-[#39FF14]"
+              className={`border-b border-[#39FF14]/10 py-3 text-base font-semibold tracking-[0.06em] uppercase transition-colors last:border-b-0 ${
+                link.gold
+                  ? "text-[#FFC933] hover:text-[#FFE07A]"
+                  : "text-[#EEF7F0] hover:text-[#39FF14]"
+              }`}
             >
               {link.label}
             </a>

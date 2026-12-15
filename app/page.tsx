@@ -1,5 +1,6 @@
 import Image from "next/image";
 import { ContractCopyBar } from "@/components/ContractCopyBar";
+import { GoldMemberSection } from "@/components/GoldMemberSection";
 import { HeroMascot } from "@/components/HeroMascot";
 import { JungleBackground } from "@/components/JungleBackground";
 import { LiveChartSection } from "@/components/LiveChartSection";
@@ -178,19 +179,19 @@ export default function Home() {
                 </a>
 
                 <a
+                  href="#gold-member"
+                  className="inline-flex items-center justify-center gap-2 rounded-[4px] border border-[#FFC933] bg-[#FFC933] px-5 py-3.5 text-sm font-bold tracking-[0.08em] text-[#140E02] uppercase shadow-[0_0_24px_rgba(255,201,51,0.22)] transition hover:-translate-y-0.5 hover:bg-[#FFD866] active:translate-y-[1px]"
+                >
+                  ★ Become a Gold Member
+                </a>
+
+                <a
                   href={PEPEKONG.links.dexscreener}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="btn-ghost inline-flex items-center justify-center gap-2 rounded-[4px] px-5 py-3.5 text-sm font-bold tracking-[0.08em] uppercase"
                 >
                   DexScreener Chart
-                </a>
-
-                <a
-                  href="#how-to-buy"
-                  className="btn-ghost inline-flex items-center justify-center gap-2 rounded-[4px] px-5 py-3.5 text-sm font-bold tracking-[0.08em] uppercase"
-                >
-                  How to Buy
                 </a>
               </div>
             </div>
@@ -201,6 +202,12 @@ export default function Home() {
             </div>
           </div>
         </section>
+
+        {/* ================================================================
+            GOLD MEMBER EARLY ACCESS + NIGHT LEAP GAME PORTAL
+        ================================================================= */}
+        <TacticalRidgeDivider accent="gold" />
+        <GoldMemberSection />
 
         {/* Custom Wavy SVG Transition */}
         <JungleWaveDivider accent="neon" bottomBg="#09110B" />

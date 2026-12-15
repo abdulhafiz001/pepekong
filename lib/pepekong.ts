@@ -6,6 +6,14 @@ export const PEPEKONG = {
   launchBanner: "PepeKong has launched — get ready to ape PepeKong",
   ca: "3ttAXdqca9Fz6PCDQAZWeXh5YQ8wicLMFvQvEEXLPwZr",
   shortCa: "3ttAXd...PwZr",
+  gold: {
+    minSol: 3,
+    /** Allow 2% swap fee / price-tick buffer so an exact 3 SOL swap passes reliably */
+    effectiveMinSol: 2.94,
+    gameTitle: "NIGHT LEAP",
+    gameSubtitle: "PepeKong Rooftop Rush",
+    posterPath: "/game/pepekong-poster.jpg",
+  },
   links: {
     twitter: "https://x.com/PepekongX",
     telegram: "https://t.me/pepkongAi",
