@@ -3,7 +3,7 @@ import { PEPEKONG } from "./pepekong";
 
 export const GOLD_COOKIE_NAME = "pepekong_gold_pass";
 const GOLD_PASS_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days
-const WSOL_MINT = "So11111111111111111111111111111111111111112";
+const LAMPORTS_PER_SOL = 1_000_000_000;
 const BASE58_ALPHABET =
   "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 
@@ -13,36 +13,40 @@ const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 export interface GoldPassPayload {
   wallet: string;
   tier: "gold";
-  method: "holdings" | "tx";
-  tokenBalance: number;
-  solValue: number;
+  txSignature: string;
+  solPaid: number;
   verifiedAt: number;
   exp: number;
 }
 
-export interface GoldEligibilityResult {
+export interface DirectPaymentVerification {
+  verified: boolean;
   wallet: string;
-  eligible: boolean;
-  method: "holdings" | "tx" | null;
-  tokenBalance: number;
-  priceNative: number;
-  priceUsd: number;
-  solValue: number;
-  usdValue: number;
-  minSolRequired: number;
-  effectiveMinSol: number;
-  solRemaining: number;
-  tokensRequiredForMinSol: number | null;
-  progressPct: number;
-  txVerifiedSolSpent?: number;
+  treasuryWallet: string;
+  priceSol: number;
+  solPaid: number;
+  txSignature?: string;
+  blockTime?: number | null;
+  reason?: string;
   rpcWarning?: string;
+}
+
+export function getGoldTreasuryWallet(): string {
+  return (
+    process.env.GOLD_TREASURY_WALLET?.trim() || PEPEKONG.gold.treasuryWallet
+  );
+}
+
+export function getGoldPriceSol(): number {
+  const val = Number(process.env.GOLD_MIN_SOL ?? PEPEKONG.gold.minSol);
+  return Number.isFinite(val) && val > 0 ? val : PEPEKONG.gold.minSol;
 }
 
 function getSessionSecret(): string {
   return (
     process.env.GOLD_SESSION_SECRET ||
     process.env.VERCEL_PROJECT_ID ||
-    `pepekong-gold-${PEPEKONG.ca}`
+    `pepekong-gold-${getGoldTreasuryWallet()}`
   );
 }
 
@@ -112,7 +116,12 @@ export function verifySolanaSignature(
       type: "spki",
     });
 
-    return crypto.verify(null, Buffer.from(message, "utf8"), publicKey, sigBytes);
+    return crypto.verify(
+      null,
+      Buffer.from(message, "utf8"),
+      publicKey,
+      sigBytes
+    );
   } catch {
     return false;
   }
@@ -182,7 +191,7 @@ export function verifyGoldPass(token?: string | null): GoldPassPayload | null {
   }
 }
 
-async function solanaRpcCall<T>(
+export async function solanaRpcCall<T>(
   method: string,
   params: unknown[]
 ): Promise<{ result?: T; error?: string }> {
@@ -225,283 +234,352 @@ async function solanaRpcCall<T>(
   return { error: lastError };
 }
 
-async function fetchPepekongPrice(): Promise<{
-  priceNative: number;
-  priceUsd: number;
-}> {
-  try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 8000);
-    const res = await fetch(
-      `https://api.dexscreener.com/latest/dex/tokens/${PEPEKONG.ca}`,
-      { cache: "no-store", signal: controller.signal }
-    );
-    clearTimeout(timeout);
-    if (!res.ok) return { priceNative: 0, priceUsd: 0 };
-
-    const data = await res.json();
-    const pairs = Array.isArray(data?.pairs) ? data.pairs : [];
-    if (pairs.length === 0) return { priceNative: 0, priceUsd: 0 };
-
-    const best = pairs.sort(
-      (
-        a: { liquidity?: { usd?: number } },
-        b: { liquidity?: { usd?: number } }
-      ) => (b.liquidity?.usd ?? 0) - (a.liquidity?.usd ?? 0)
-    )[0];
-
-    const priceNative = Number(best?.priceNative ?? 0);
-    const priceUsd = Number(best?.priceUsd ?? 0);
-    return {
-      priceNative: Number.isFinite(priceNative) ? priceNative : 0,
-      priceUsd: Number.isFinite(priceUsd) ? priceUsd : 0,
-    };
-  } catch {
-    return { priceNative: 0, priceUsd: 0 };
+export async function getWalletSolBalance(
+  wallet: string
+): Promise<{ solBalance: number | null; rpcWarning?: string }> {
+  const { result, error } = await solanaRpcCall<{ value?: number }>(
+    "getBalance",
+    [wallet, { commitment: "confirmed" }]
+  );
+  if (error || typeof result?.value !== "number") {
+    return { solBalance: null, rpcWarning: error };
   }
+  return { solBalance: result.value / LAMPORTS_PER_SOL };
 }
 
-interface ParsedTokenAccountItem {
-  account?: {
-    data?: {
-      parsed?: {
-        info?: {
-          tokenAmount?: {
-            uiAmount?: number;
-            uiAmountString?: string;
-          };
-        };
-      };
+export async function getLatestBlockhashFromServer(): Promise<{
+  blockhash?: string;
+  lastValidBlockHeight?: number;
+  error?: string;
+}> {
+  const { result, error } = await solanaRpcCall<{
+    value?: { blockhash?: string; lastValidBlockHeight?: number };
+  }>("getLatestBlockhash", [{ commitment: "confirmed" }]);
+
+  if (error || !result?.value?.blockhash) {
+    return { error: error || "Could not fetch recent Solana blockhash." };
+  }
+  return {
+    blockhash: result.value.blockhash,
+    lastValidBlockHeight: result.value.lastValidBlockHeight,
+  };
+}
+
+export async function broadcastSignedTransaction(
+  signedTxBase64: string
+): Promise<{ signature?: string; error?: string }> {
+  const { result, error } = await solanaRpcCall<string>("sendTransaction", [
+    signedTxBase64,
+    {
+      encoding: "base64",
+      skipPreflight: false,
+      preflightCommitment: "confirmed",
+      maxRetries: 3,
+    },
+  ]);
+
+  if (error || !result) {
+    return { error: error || "Failed to broadcast Solana transaction." };
+  }
+  return { signature: result };
+}
+
+interface ParsedInstruction {
+  program?: string;
+  parsed?: {
+    type?: string;
+    info?: {
+      source?: string;
+      destination?: string;
+      lamports?: number;
     };
   };
 }
 
-async function fetchPepekongTokenBalance(
-  wallet: string
-): Promise<{ balance: number; rpcWarning?: string }> {
-  const { result, error } = await solanaRpcCall<{
-    value?: ParsedTokenAccountItem[];
-  }>("getTokenAccountsByOwner", [
-    wallet,
-    { mint: PEPEKONG.ca },
-    { encoding: "jsonParsed", commitment: "confirmed" },
-  ]);
-
-  if (error || !result) {
-    return { balance: 0, rpcWarning: error };
-  }
-
-  const items = Array.isArray(result.value) ? result.value : [];
-  let total = 0;
-  for (const item of items) {
-    const amount = item.account?.data?.parsed?.info?.tokenAmount;
-    const numeric =
-      typeof amount?.uiAmount === "number"
-        ? amount.uiAmount
-        : Number(amount?.uiAmountString ?? 0);
-    if (Number.isFinite(numeric) && numeric > 0) {
-      total += numeric;
-    }
-  }
-  return { balance: total };
-}
-
 interface RpcTransactionResult {
+  blockTime?: number | null;
   meta?: {
     err: unknown;
     preBalances?: number[];
     postBalances?: number[];
-    preTokenBalances?: Array<{
-      mint?: string;
-      owner?: string;
-      uiTokenAmount?: { uiAmount?: number; uiAmountString?: string };
-    }>;
-    postTokenBalances?: Array<{
-      mint?: string;
-      owner?: string;
-      uiTokenAmount?: { uiAmount?: number; uiAmountString?: string };
+    innerInstructions?: Array<{
+      instructions?: ParsedInstruction[];
     }>;
   };
   transaction?: {
     message?: {
-      accountKeys?: Array<string | { pubkey?: string }>;
+      accountKeys?: Array<string | { pubkey?: string; signer?: boolean }>;
+      instructions?: ParsedInstruction[];
     };
   };
 }
 
-async function inspectPurchaseTx(
-  txSignature: string,
-  wallet: string
-): Promise<{ boughtPepekong: boolean; solSpent: number }> {
-  const { result } = await solanaRpcCall<RpcTransactionResult | null>(
-    "getTransaction",
-    [
-      txSignature.trim(),
-      {
-        encoding: "jsonParsed",
-        commitment: "confirmed",
-        maxSupportedTransactionVersion: 0,
-      },
-    ]
-  );
+function extractDirectTransferSol(
+  tx: RpcTransactionResult,
+  senderWallet: string,
+  treasuryWallet: string
+): number {
+  if (!tx.meta || tx.meta.err) return 0;
 
-  if (!result?.meta || result.meta.err) {
-    return { boughtPepekong: false, solSpent: 0 };
+  // 1. Inspect parsed SystemProgram.transfer instructions (top-level + inner)
+  const topIxs = tx.transaction?.message?.instructions ?? [];
+  const innerIxs = (tx.meta.innerInstructions ?? []).flatMap(
+    (group) => group.instructions ?? []
+  );
+  const allIxs = [...topIxs, ...innerIxs];
+
+  let ixLamports = 0;
+  for (const ix of allIxs) {
+    if (
+      ix.program === "system" &&
+      (ix.parsed?.type === "transfer" ||
+        ix.parsed?.type === "transferWithSeed") &&
+      ix.parsed.info?.source === senderWallet &&
+      ix.parsed.info?.destination === treasuryWallet &&
+      typeof ix.parsed.info.lamports === "number"
+    ) {
+      ixLamports += ix.parsed.info.lamports;
+    }
   }
 
-  // Verify the wallet received net positive $PEPEKONG tokens in this tx
-  const prePepe = (result.meta.preTokenBalances ?? [])
-    .filter((b) => b.mint === PEPEKONG.ca && b.owner === wallet)
-    .reduce(
-      (sum, b) =>
-        sum +
-        Number(b.uiTokenAmount?.uiAmount ?? b.uiTokenAmount?.uiAmountString ?? 0),
-      0
-    );
-  const postPepe = (result.meta.postTokenBalances ?? [])
-    .filter((b) => b.mint === PEPEKONG.ca && b.owner === wallet)
-    .reduce(
-      (sum, b) =>
-        sum +
-        Number(b.uiTokenAmount?.uiAmount ?? b.uiTokenAmount?.uiAmountString ?? 0),
-      0
-    );
+  // 2. Also cross-check account balance deltas for sender (must be signer) & treasury
+  const keys = tx.transaction?.message?.accountKeys ?? [];
+  const pubkeys = keys.map((k) => (typeof k === "string" ? k : k.pubkey ?? ""));
+  const senderIdx = pubkeys.indexOf(senderWallet);
+  const treasuryIdx = pubkeys.indexOf(treasuryWallet);
 
-  const netPepeReceived = postPepe - prePepe;
-  if (netPepeReceived <= 0) {
-    return { boughtPepekong: false, solSpent: 0 };
-  }
-
-  // Measure native SOL spent by wallet
-  const keys = (result.transaction?.message?.accountKeys ?? []).map((k) =>
-    typeof k === "string" ? k : k.pubkey ?? ""
-  );
-  const walletIdx = keys.indexOf(wallet);
-  let nativeSolSpent = 0;
+  let deltaLamports = 0;
   if (
-    walletIdx >= 0 &&
-    result.meta.preBalances &&
-    result.meta.postBalances &&
-    result.meta.preBalances[walletIdx] !== undefined &&
-    result.meta.postBalances[walletIdx] !== undefined
+    senderIdx >= 0 &&
+    treasuryIdx >= 0 &&
+    tx.meta.preBalances &&
+    tx.meta.postBalances
   ) {
-    const lamportsDiff =
-      result.meta.preBalances[walletIdx] - result.meta.postBalances[walletIdx];
-    if (lamportsDiff > 0) {
-      nativeSolSpent = lamportsDiff / 1_000_000_000;
+    const senderObj = keys[senderIdx];
+    const senderWasSigner =
+      typeof senderObj === "string" ? senderIdx === 0 : Boolean(senderObj.signer);
+
+    if (senderWasSigner) {
+      const treasuryGain =
+        (tx.meta.postBalances[treasuryIdx] ?? 0) -
+        (tx.meta.preBalances[treasuryIdx] ?? 0);
+      const senderLoss =
+        (tx.meta.preBalances[senderIdx] ?? 0) -
+        (tx.meta.postBalances[senderIdx] ?? 0);
+      if (treasuryGain > 0 && senderLoss >= treasuryGain) {
+        deltaLamports = treasuryGain;
+      }
     }
   }
 
-  // Also check Wrapped SOL (WSOL) spent by wallet
-  const preWsol = (result.meta.preTokenBalances ?? [])
-    .filter((b) => b.mint === WSOL_MINT && b.owner === wallet)
-    .reduce(
-      (sum, b) =>
-        sum +
-        Number(b.uiTokenAmount?.uiAmount ?? b.uiTokenAmount?.uiAmountString ?? 0),
-      0
-    );
-  const postWsol = (result.meta.postTokenBalances ?? [])
-    .filter((b) => b.mint === WSOL_MINT && b.owner === wallet)
-    .reduce(
-      (sum, b) =>
-        sum +
-        Number(b.uiTokenAmount?.uiAmount ?? b.uiTokenAmount?.uiAmountString ?? 0),
-      0
-    );
-  const wsolSpent = Math.max(0, preWsol - postWsol);
-
-  return {
-    boughtPepekong: true,
-    solSpent: Math.max(nativeSolSpent, wsolSpent),
-  };
+  return Math.max(ixLamports, deltaLamports) / LAMPORTS_PER_SOL;
 }
 
-export async function checkWalletGoldEligibility(
-  wallet: string,
-  txSignature?: string
-): Promise<GoldEligibilityResult> {
-  const minSolRequired = Number(
-    process.env.GOLD_MIN_SOL ?? PEPEKONG.gold.minSol
-  );
-  const effectiveMinSol = Number(
-    (minSolRequired * (1 - 0.02)).toFixed(4) // 2% swap fee / slippage tolerance
-  );
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
-  const [{ balance: tokenBalance, rpcWarning }, { priceNative, priceUsd }] =
-    await Promise.all([
-      fetchPepekongTokenBalance(wallet),
-      fetchPepekongPrice(),
-    ]);
+export async function verifyDirectSolTransferTx(
+  txSignature: string,
+  expectedSenderWallet: string,
+  options?: { waitForConfirmation?: boolean; requireRecentSeconds?: number }
+): Promise<DirectPaymentVerification> {
+  const treasuryWallet = getGoldTreasuryWallet();
+  const priceSol = getGoldPriceSol();
+  const minAcceptedSol = priceSol - 0.0005; // tiny float tolerance
+  const cleanSig = txSignature.trim();
 
-  const solValue = priceNative > 0 ? tokenBalance * priceNative : 0;
-  const usdValue = priceUsd > 0 ? tokenBalance * priceUsd : 0;
-  const tokensRequiredForMinSol =
-    priceNative > 0 ? Math.ceil(minSolRequired / priceNative) : null;
-
-  if (solValue >= effectiveMinSol) {
+  if (cleanSig.length < 64) {
     return {
-      wallet,
-      eligible: true,
-      method: "holdings",
-      tokenBalance,
-      priceNative,
-      priceUsd,
-      solValue,
-      usdValue,
-      minSolRequired,
-      effectiveMinSol,
-      solRemaining: 0,
-      tokensRequiredForMinSol,
-      progressPct: 100,
-      rpcWarning,
+      verified: false,
+      wallet: expectedSenderWallet,
+      treasuryWallet,
+      priceSol,
+      solPaid: 0,
+      reason: "Invalid Solana transaction signature.",
     };
   }
 
-  // If user supplied a confirmed Solana purchase tx signature, verify it on-chain
-  if (txSignature && txSignature.trim().length >= 64) {
-    const txCheck = await inspectPurchaseTx(txSignature, wallet);
-    if (txCheck.boughtPepekong && txCheck.solSpent >= effectiveMinSol) {
-      return {
-        wallet,
-        eligible: true,
-        method: "tx",
-        tokenBalance,
-        priceNative,
-        priceUsd,
-        solValue: Math.max(solValue, txCheck.solSpent),
-        usdValue,
-        minSolRequired,
-        effectiveMinSol,
-        solRemaining: 0,
-        tokensRequiredForMinSol,
-        progressPct: 100,
-        txVerifiedSolSpent: txCheck.solSpent,
-        rpcWarning,
-      };
+  const maxAttempts = options?.waitForConfirmation ? 9 : 1;
+  let tx: RpcTransactionResult | null = null;
+  let lastRpcError: string | undefined;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const { result, error } = await solanaRpcCall<RpcTransactionResult | null>(
+      "getTransaction",
+      [
+        cleanSig,
+        {
+          encoding: "jsonParsed",
+          commitment: "confirmed",
+          maxSupportedTransactionVersion: 0,
+        },
+      ]
+    );
+    if (error) {
+      lastRpcError = error;
+    }
+    if (result) {
+      tx = result;
+      break;
+    }
+    if (attempt < maxAttempts - 1) {
+      await sleep(2000);
     }
   }
 
-  const solRemaining = Math.max(0, minSolRequired - solValue);
-  const progressPct = Math.min(
-    99,
-    Math.max(0, Math.round((solValue / minSolRequired) * 100))
+  if (!tx) {
+    return {
+      verified: false,
+      wallet: expectedSenderWallet,
+      treasuryWallet,
+      priceSol,
+      solPaid: 0,
+      txSignature: cleanSig,
+      rpcWarning: lastRpcError,
+      reason:
+        "Transaction is not confirmed on Solana yet. Wait a few seconds and click Verify again.",
+    };
+  }
+
+  if (tx.meta?.err) {
+    return {
+      verified: false,
+      wallet: expectedSenderWallet,
+      treasuryWallet,
+      priceSol,
+      solPaid: 0,
+      txSignature: cleanSig,
+      reason: "That Solana transaction failed on-chain.",
+    };
+  }
+
+  if (
+    options?.requireRecentSeconds &&
+    typeof tx.blockTime === "number" &&
+    Math.abs(Math.floor(Date.now() / 1000) - tx.blockTime) >
+      options.requireRecentSeconds
+  ) {
+    return {
+      verified: false,
+      wallet: expectedSenderWallet,
+      treasuryWallet,
+      priceSol,
+      solPaid: 0,
+      txSignature: cleanSig,
+      blockTime: tx.blockTime,
+      reason:
+        "Please click 'Already Paid? Restore Access' and sign the free wallet ownership check to restore an older payment.",
+    };
+  }
+
+  const solPaid = extractDirectTransferSol(
+    tx,
+    expectedSenderWallet,
+    treasuryWallet
   );
 
+  if (solPaid < minAcceptedSol) {
+    return {
+      verified: false,
+      wallet: expectedSenderWallet,
+      treasuryWallet,
+      priceSol,
+      solPaid,
+      txSignature: cleanSig,
+      blockTime: tx.blockTime,
+      reason:
+        solPaid > 0
+          ? `That transaction only sent ${solPaid.toFixed(
+              3
+            )} SOL to the Gold Member treasury (${priceSol} SOL required).`
+          : `No ${priceSol} SOL transfer from your wallet to the official PepeKong Gold wallet was found in that transaction.`,
+    };
+  }
+
   return {
-    wallet,
-    eligible: false,
-    method: null,
-    tokenBalance,
-    priceNative,
-    priceUsd,
-    solValue,
-    usdValue,
-    minSolRequired,
-    effectiveMinSol,
-    solRemaining,
-    tokensRequiredForMinSol,
-    progressPct,
-    rpcWarning,
+    verified: true,
+    wallet: expectedSenderWallet,
+    treasuryWallet,
+    priceSol,
+    solPaid,
+    txSignature: cleanSig,
+    blockTime: tx.blockTime,
+  };
+}
+
+/**
+ * Scans the user's recent confirmed Solana transactions to automatically find
+ * a previous 3 SOL payment to the developer's treasury wallet (returning players / new device).
+ */
+export async function findExistingGoldPaymentOnChain(
+  senderWallet: string
+): Promise<DirectPaymentVerification> {
+  const treasuryWallet = getGoldTreasuryWallet();
+  const priceSol = getGoldPriceSol();
+  const minAcceptedSol = priceSol - 0.0005;
+
+  const { result: sigList, error } = await solanaRpcCall<
+    Array<{ signature: string; err: unknown; blockTime?: number | null }>
+  >("getSignaturesForAddress", [
+    senderWallet,
+    { limit: 25, commitment: "confirmed" },
+  ]);
+
+  if (error || !Array.isArray(sigList)) {
+    return {
+      verified: false,
+      wallet: senderWallet,
+      treasuryWallet,
+      priceSol,
+      solPaid: 0,
+      rpcWarning: error,
+      reason:
+        "Solana RPC is temporarily busy. Please try again or paste your payment TX signature.",
+    };
+  }
+
+  const confirmedSigs = sigList.filter((item) => !item.err).slice(0, 20);
+
+  // Check in small batches of 5 to stay fast and friendly to public RPCs
+  for (let i = 0; i < confirmedSigs.length; i += 5) {
+    const batch = confirmedSigs.slice(i, i + 5);
+    const results = await Promise.all(
+      batch.map((item) =>
+        solanaRpcCall<RpcTransactionResult | null>("getTransaction", [
+          item.signature,
+          {
+            encoding: "jsonParsed",
+            commitment: "confirmed",
+            maxSupportedTransactionVersion: 0,
+          },
+        ]).then((res) => ({ sig: item.signature, tx: res.result }))
+      )
+    );
+
+    for (const { sig, tx } of results) {
+      if (!tx) continue;
+      const solPaid = extractDirectTransferSol(tx, senderWallet, treasuryWallet);
+      if (solPaid >= minAcceptedSol) {
+        return {
+          verified: true,
+          wallet: senderWallet,
+          treasuryWallet,
+          priceSol,
+          solPaid,
+          txSignature: sig,
+          blockTime: tx.blockTime,
+        };
+      }
+    }
+  }
+
+  return {
+    verified: false,
+    wallet: senderWallet,
+    treasuryWallet,
+    priceSol,
+    solPaid: 0,
+    reason: `No confirmed ${priceSol} SOL payment to the Gold Member wallet was found in your last 20 transactions. If you paid earlier, paste your TX signature below.`,
   };
 }

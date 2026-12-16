@@ -1,3 +1,5 @@
+import type { Transaction } from "@solana/web3.js";
+
 export interface SolanaWalletProvider {
   isPhantom?: boolean;
   isSolflare?: boolean;
@@ -12,6 +14,11 @@ export interface SolanaWalletProvider {
     message: Uint8Array,
     display?: string
   ) => Promise<{ signature: Uint8Array } | Uint8Array>;
+  signAndSendTransaction?: (
+    transaction: Transaction,
+    options?: { skipPreflight?: boolean; preflightCommitment?: string }
+  ) => Promise<{ signature: string } | string>;
+  signTransaction?: (transaction: Transaction) => Promise<Transaction>;
 }
 
 export type WalletKind = "phantom" | "solflare" | "backpack" | "injected";
@@ -99,7 +106,7 @@ export function buildGoldVerifyMessage(wallet: string): string {
   const timestamp = new Date().toISOString();
   return [
     "PepeKong Gold Member Verification",
-    "Action: Unlock Early Access to Night Leap",
+    "Action: Verify Ownership & Unlock Night Leap",
     `Wallet: ${wallet}`,
     `Timestamp: ${timestamp}`,
     "Network: Solana Mainnet (Zero Gas / Read-Only Proof)",

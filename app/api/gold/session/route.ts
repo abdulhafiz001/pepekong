@@ -1,7 +1,9 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import {
-  checkWalletGoldEligibility,
+  getGoldPriceSol,
+  getGoldTreasuryWallet,
+  getWalletSolBalance,
   GOLD_COOKIE_NAME,
   isValidSolanaAddress,
   verifyGoldPass,
@@ -15,10 +17,10 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const walletParam = searchParams.get("wallet")?.trim();
 
-  // If a wallet query param is supplied, return its live on-chain $PEPEKONG preview too
-  let livePreview = null;
+  let walletSolBalance: number | null = null;
   if (walletParam && isValidSolanaAddress(walletParam)) {
-    livePreview = await checkWalletGoldEligibility(walletParam);
+    const bal = await getWalletSolBalance(walletParam);
+    walletSolBalance = bal.solBalance;
   }
 
   return NextResponse.json(
@@ -28,13 +30,16 @@ export async function GET(request: Request) {
         ? {
             wallet: session.wallet,
             tier: session.tier,
-            method: session.method,
-            tokenBalance: session.tokenBalance,
-            solValue: session.solValue,
+            txSignature: session.txSignature,
+            solPaid: session.solPaid,
             verifiedAt: session.verifiedAt,
           }
         : null,
-      livePreview,
+      walletSolBalance,
+      config: {
+        treasuryWallet: getGoldTreasuryWallet(),
+        priceSol: getGoldPriceSol(),
+      },
     },
     {
       headers: { "Cache-Control": "no-store" },

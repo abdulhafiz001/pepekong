@@ -8,8 +8,8 @@ export const PEPEKONG = {
   shortCa: "3ttAXd...PwZr",
   gold: {
     minSol: 3,
-    /** Allow 2% swap fee / price-tick buffer so an exact 3 SOL swap passes reliably */
-    effectiveMinSol: 2.94,
+    treasuryWallet: "CYanuPriyEY1TLjn5sdopJf4yb1jw84wyoTzyTmuNwLM",
+    shortTreasury: "CYan...NwLM",
     gameTitle: "NIGHT LEAP",
     gameSubtitle: "PepeKong Rooftop Rush",
     posterPath: "/game/pepekong-poster.jpg",

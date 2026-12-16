@@ -36,9 +36,9 @@ async function GoldPlayGate() {
           Night Leap <span className="text-[#FFC933]">Early Access</span>
         </h1>
         <p className="mt-2.5 text-sm leading-relaxed text-[#9BB3A1]">
-          Connect your Solana wallet and verify{" "}
+          Connect your Solana wallet and complete your one-time{" "}
           <strong className="text-[#FFC933]">
-            {PEPEKONG.gold.minSol} SOL worth of {PEPEKONG.ticker}
+            {PEPEKONG.gold.minSol} SOL Gold Member Pass
           </strong>{" "}
           on the homepage to unlock Night Leap permanently for your wallet.
         </p>

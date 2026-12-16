@@ -1,19 +1,21 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import {
-  checkWalletGoldEligibility,
+  findExistingGoldPaymentOnChain,
   GOLD_COOKIE_NAME,
   isValidSolanaAddress,
   signGoldPass,
+  verifyDirectSolTransferTx,
   verifyGoldPass,
   verifySolanaSignature,
 } from "@/lib/gold-auth";
 
 interface VerifyRequestBody {
   wallet?: string;
+  mode?: "payment" | "restore";
+  txSignature?: string;
   message?: string;
   signature?: string;
-  txSignature?: string;
 }
 
 function isFreshTimestamp(message: string): boolean {
@@ -21,8 +23,7 @@ function isFreshTimestamp(message: string): boolean {
   if (!match) return false;
   const ts = Date.parse(match[1]);
   if (Number.isNaN(ts)) return false;
-  const driftMs = Math.abs(Date.now() - ts);
-  return driftMs <= 10 * 60 * 1000; // 10 minutes
+  return Math.abs(Date.now() - ts) <= 10 * 60 * 1000; // 10 minutes
 }
 
 export async function POST(request: Request) {
@@ -44,99 +45,97 @@ export async function POST(request: Request) {
     );
   }
 
-  // Check if wallet already holds a valid session cookie; otherwise verify Ed25519 signature
+  const mode = body.mode ?? (body.txSignature ? "payment" : "restore");
+  const txSignature = body.txSignature?.trim();
+
   const cookieStore = await cookies();
   const existingSession = verifyGoldPass(
     cookieStore.get(GOLD_COOKIE_NAME)?.value
   );
-  const hasExistingMatchingSession = existingSession?.wallet === wallet;
+  const hasMatchingSession = existingSession?.wallet === wallet;
 
-  if (!hasExistingMatchingSession) {
-    const message = body.message ?? "";
-    const signature = body.signature ?? "";
-
-    if (!message || !signature) {
+  // Validate optional/required wallet ownership signature
+  let hasValidWalletSignature = hasMatchingSession;
+  if (!hasValidWalletSignature && body.message && body.signature) {
+    if (
+      body.message.includes(`Wallet: ${wallet}`) &&
+      isFreshTimestamp(body.message) &&
+      verifySolanaSignature(wallet, body.message, body.signature)
+    ) {
+      hasValidWalletSignature = true;
+    } else {
       return NextResponse.json(
         {
           unlocked: false,
           error:
-            "Wallet signature required to prove ownership before unlocking Gold Member access.",
-        },
-        { status: 401 }
-      );
-    }
-
-    if (!message.includes(`Wallet: ${wallet}`) || !isFreshTimestamp(message)) {
-      return NextResponse.json(
-        {
-          unlocked: false,
-          error:
-            "Verification message expired or mismatched. Please sign again.",
-        },
-        { status: 401 }
-      );
-    }
-
-    const validSig = verifySolanaSignature(wallet, message, signature);
-    if (!validSig) {
-      return NextResponse.json(
-        {
-          unlocked: false,
-          error: "Invalid wallet signature. Please approve the prompt in your wallet.",
+            "Wallet signature could not be verified or expired. Please approve the prompt again.",
         },
         { status: 401 }
       );
     }
   }
 
-  // Verify 3 SOL worth of $PEPEKONG on-chain (live balance OR confirmed buy transaction)
-  const check = await checkWalletGoldEligibility(wallet, body.txSignature);
+  let verification;
 
-  if (!check.eligible) {
-    const message = check.rpcWarning
-      ? "Solana RPC is temporarily busy. Please try verifying again in a few seconds."
-      : `Your wallet currently holds ${check.solValue.toFixed(
-          2
-        )} SOL worth of $PEPEKONG. Buy at least ${check.solRemaining.toFixed(
-          2
-        )} more SOL of $PEPEKONG to unlock Gold Member access.`;
+  if (mode === "payment" && txSignature) {
+    // Fresh direct payment flow: wait for confirmation on Solana and verify sender -> treasury >= 3 SOL.
+    // If no separate signMessage proof was attached, enforce that the tx was confirmed recently (last 15 min).
+    verification = await verifyDirectSolTransferTx(txSignature, wallet, {
+      waitForConfirmation: true,
+      requireRecentSeconds: hasValidWalletSignature ? undefined : 15 * 60,
+    });
+  } else {
+    // Returning player / manual transfer restore flow: always require wallet ownership proof
+    if (!hasValidWalletSignature) {
+      return NextResponse.json(
+        {
+          unlocked: false,
+          error:
+            "Please approve the free wallet signature to prove wallet ownership and restore Gold Member access.",
+        },
+        { status: 401 }
+      );
+    }
 
+    verification = txSignature
+      ? await verifyDirectSolTransferTx(txSignature, wallet, {
+          waitForConfirmation: false,
+        })
+      : await findExistingGoldPaymentOnChain(wallet);
+  }
+
+  if (!verification.verified || !verification.txSignature) {
     return NextResponse.json(
       {
         unlocked: false,
-        ...check,
-        reason: message,
+        ...verification,
+        reason:
+          verification.reason ||
+          "Could not confirm a 3 SOL Gold Member payment for this wallet yet.",
       },
-      {
-        status: 200,
-        headers: { "Cache-Control": "no-store" },
-      }
+      { status: 200, headers: { "Cache-Control": "no-store" } }
     );
   }
 
   const { token, payload, maxAge } = signGoldPass({
     wallet,
-    method: check.method ?? "holdings",
-    tokenBalance: check.tokenBalance,
-    solValue: check.solValue,
+    txSignature: verification.txSignature,
+    solPaid: verification.solPaid,
   });
 
   const res = NextResponse.json(
     {
       unlocked: true,
-      ...check,
+      ...verification,
       session: {
         wallet: payload.wallet,
         tier: payload.tier,
-        method: payload.method,
-        tokenBalance: payload.tokenBalance,
-        solValue: payload.solValue,
+        txSignature: payload.txSignature,
+        solPaid: payload.solPaid,
         verifiedAt: payload.verifiedAt,
       },
     },
-    {
-      headers: { "Cache-Control": "no-store" },
-    }
+    { headers: { "Cache-Control": "no-store" } }
   );
 
   res.cookies.set(GOLD_COOKIE_NAME, token, {
